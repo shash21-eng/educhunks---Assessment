@@ -1,0 +1,373 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Rich Text Editor</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+
+    body {
+      font-family: 'Segoe UI', system-ui, sans-serif;
+      background: #0f1117;
+      height: 100vh;
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+    }
+
+    .toolbar {
+      display: flex;
+      align-items: center;
+      gap: 4px;
+      padding: 8px 10px;
+      background: #1a1d27;
+      border-bottom: 1px solid #2a2d3e;
+      flex-shrink: 0;
+    }
+
+    .toolbar button {
+      width: 32px;
+      height: 32px;
+      border: 1px solid #2a2d3e;
+      border-radius: 6px;
+      background: #13151f;
+      color: #c8ccd8;
+      cursor: pointer;
+      font-size: 14px;
+      font-weight: 700;
+      transition: all 0.15s ease;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      position: relative;
+    }
+
+    .toolbar button:hover {
+      background: #1e2235;
+      border-color: #3d4460;
+      color: #e8ecf5;
+    }
+
+    .toolbar button.active {
+      background: #00c853;
+      border-color: #00c853;
+      color: #000;
+    }
+
+    .toolbar-sep {
+      width: 1px;
+      height: 20px;
+      background: #2a2d3e;
+      margin: 0 4px;
+    }
+
+    .sync-flash {
+      margin-left: auto;
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 11px;
+      color: #555a72;
+      transition: color 0.3s;
+    }
+
+    .sync-dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: #2a2d3e;
+      transition: background 0.3s, box-shadow 0.3s;
+    }
+
+    .sync-dot.fired {
+      background: #00c853;
+      box-shadow: 0 0 8px #00c853aa;
+    }
+
+    .sync-flash.fired {
+      color: #00c853;
+    }
+
+    .sync-label {
+      font-size: 10px;
+      letter-spacing: 0.05em;
+      text-transform: uppercase;
+    }
+
+    .editor-wrap {
+      flex: 1;
+      overflow: hidden;
+      display: flex;
+      flex-direction: column;
+    }
+
+    #editor {
+      flex: 1;
+      padding: 16px;
+      outline: none;
+      color: #e0e4f0;
+      font-size: 15px;
+      line-height: 1.65;
+      overflow-y: auto;
+      caret-color: #00c853;
+      word-break: break-word;
+    }
+
+    #editor:empty:before {
+      content: attr(data-placeholder);
+      color: #3d4460;
+      pointer-events: none;
+    }
+
+    #editor p { margin-bottom: 0.4em; }
+    #editor strong { color: #f0f4ff; }
+    #editor em { color: #c0c8e0; }
+    #editor s { color: #666a80; }
+
+    /* Scrollbar */
+    #editor::-webkit-scrollbar { width: 4px; }
+    #editor::-webkit-scrollbar-track { background: transparent; }
+    #editor::-webkit-scrollbar-thumb { background: #2a2d3e; border-radius: 2px; }
+  </style>
+</head>
+<body>
+  <div class="toolbar" id="toolbar">
+    <button id="btn-bold" title="Bold (Ctrl+B)"><b>B</b></button>
+    <button id="btn-italic" title="Italic (Ctrl+I)"><i>I</i></button>
+    <button id="btn-strike" title="Strikethrough (Ctrl+Shift+X)" style="text-decoration: line-through; font-size:12px;">S</button>
+    <div class="toolbar-sep"></div>
+    <div class="sync-flash" id="syncIndicator">
+      <div class="sync-dot" id="syncDot"></div>
+      <span class="sync-label" id="syncLabel">synced</span>
+    </div>
+  </div>
+
+  <div class="editor-wrap">
+    <div
+      id="editor"
+      contenteditable="true"
+      data-placeholder="Start typing here…"
+      spellcheck="true"
+    ></div>
+  </div>
+
+  <script>
+    const editor = document.getElementById('editor');
+    const btnBold = document.getElementById('btn-bold');
+    const btnItalic = document.getElementById('btn-italic');
+    const btnStrike = document.getElementById('btn-strike');
+    const syncDot = document.getElementById('syncDot');
+    const syncLabel = document.getElementById('syncLabel');
+    const syncIndicator = document.getElementById('syncIndicator');
+
+    // Track if we're currently applying a received sync (to prevent re-broadcast)
+    let isApplyingSync = false;
+    let syncFlashTimer = null;
+
+    // ── Cursor save/restore ──────────────────────────────────────────────────
+
+    function saveCursorPosition(el) {
+      const sel = window.getSelection();
+      if (!sel || sel.rangeCount === 0) return null;
+      const range = sel.getRangeAt(0);
+
+      // Walk the text nodes to get offset
+      const preRange = document.createRange();
+      preRange.selectNodeContents(el);
+      preRange.setEnd(range.startContainer, range.startOffset);
+      const start = preRange.toString().length;
+
+      const preRangeEnd = document.createRange();
+      preRangeEnd.selectNodeContents(el);
+      preRangeEnd.setEnd(range.endContainer, range.endOffset);
+      const end = preRangeEnd.toString().length;
+
+      return { start, end };
+    }
+
+    function restoreCursorPosition(el, saved) {
+      if (!saved) return;
+      const sel = window.getSelection();
+      if (!sel) return;
+
+      let charIndex = 0;
+      let foundStart = false, foundEnd = false;
+      const range = document.createRange();
+      range.setStart(el, 0);
+      range.collapse(true);
+
+      const nodeStack = [el];
+      let node;
+
+      while ((node = nodeStack.pop())) {
+        if (node.nodeType === 3) {
+          const nextIndex = charIndex + node.length;
+          if (!foundStart && saved.start >= charIndex && saved.start <= nextIndex) {
+            range.setStart(node, saved.start - charIndex);
+            foundStart = true;
+          }
+          if (!foundEnd && saved.end >= charIndex && saved.end <= nextIndex) {
+            range.setEnd(node, saved.end - charIndex);
+            foundEnd = true;
+          }
+          charIndex = nextIndex;
+        } else {
+          const children = Array.from(node.childNodes).reverse();
+          nodeStack.push(...children);
+        }
+        if (foundStart && foundEnd) break;
+      }
+
+      sel.removeAllRanges();
+      sel.addRange(range);
+    }
+
+    // ── Toolbar state ────────────────────────────────────────────────────────
+
+    function updateToolbarState() {
+      btnBold.classList.toggle('active', document.queryCommandState('bold'));
+      btnItalic.classList.toggle('active', document.queryCommandState('italic'));
+      btnStrike.classList.toggle('active', document.queryCommandState('strikethrough'));
+    }
+
+    // ── Format action ────────────────────────────────────────────────────────
+
+    function applyFormat(action) {
+      editor.focus();
+      switch (action) {
+        case 'bold': document.execCommand('bold'); break;
+        case 'italic': document.execCommand('italic'); break;
+        case 'strikeThrough': document.execCommand('strikethrough'); break;
+      }
+      updateToolbarState();
+      broadcastToHost(action);
+    }
+
+    // ── Broadcast to host ────────────────────────────────────────────────────
+
+    function broadcastToHost(action) {
+      if (isApplyingSync) return; // Do NOT re-broadcast when applying received sync
+
+      const payload = {
+        type: 'FORMAT_SYNC',
+        action: action,
+        html: editor.innerHTML,
+      };
+      window.parent.postMessage(payload, '*');
+    }
+
+    function broadcastTextToHost() {
+      if (isApplyingSync) return;
+      const payload = {
+        type: 'TEXT_SYNC',
+        html: editor.innerHTML,
+      };
+      window.parent.postMessage(payload, '*');
+    }
+
+    // ── Receive sync from host ───────────────────────────────────────────────
+
+    window.addEventListener('message', (event) => {
+      // Origin validation — only accept messages from the same host
+      if (event.source !== window.parent) return;
+
+      const { type, html } = event.data || {};
+
+      if (type === 'FORMAT_SYNC' || type === 'TEXT_SYNC') {
+        isApplyingSync = true;
+
+        const cursor = saveCursorPosition(editor);
+        editor.innerHTML = html;
+
+        // Try to restore cursor after sync
+        try {
+          restoreCursorPosition(editor, cursor);
+        } catch (e) {
+          // Cursor restoration failed — that's okay
+        }
+
+        isApplyingSync = false;
+        updateToolbarState();
+        flashSyncIndicator();
+      }
+    });
+
+    // ── Sync flash indicator ─────────────────────────────────────────────────
+
+    function flashSyncIndicator() {
+      syncDot.classList.add('fired');
+      syncIndicator.classList.add('fired');
+      syncLabel.textContent = 'received';
+      clearTimeout(syncFlashTimer);
+      syncFlashTimer = setTimeout(() => {
+        syncDot.classList.remove('fired');
+        syncIndicator.classList.remove('fired');
+        syncLabel.textContent = 'synced';
+      }, 800);
+    }
+
+    // ── Toolbar button wiring ────────────────────────────────────────────────
+
+    btnBold.addEventListener('mousedown', (e) => {
+      e.preventDefault();
+      applyFormat('bold');
+    });
+
+    btnItalic.addEventListener('mousedown', (e) => {
+      e.preventDefault();
+      applyFormat('italic');
+    });
+
+    btnStrike.addEventListener('mousedown', (e) => {
+      e.preventDefault();
+      applyFormat('strikeThrough');
+    });
+
+    // ── Keyboard shortcuts ───────────────────────────────────────────────────
+
+    editor.addEventListener('keydown', (e) => {
+      if ((e.ctrlKey || e.metaKey) && e.key === 'z') {
+        // Undo — let the browser handle it, then broadcast
+        setTimeout(() => {
+          broadcastToHost('undo');
+        }, 0);
+        return;
+      }
+      if ((e.ctrlKey || e.metaKey) && e.key === 'b') {
+        e.preventDefault();
+        applyFormat('bold');
+      }
+      if ((e.ctrlKey || e.metaKey) && e.key === 'i') {
+        e.preventDefault();
+        applyFormat('italic');
+      }
+      if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key === 'X') {
+        e.preventDefault();
+        applyFormat('strikeThrough');
+      }
+    });
+
+    // ── Text input sync ──────────────────────────────────────────────────────
+
+    editor.addEventListener('input', () => {
+      if (!isApplyingSync) {
+        updateToolbarState();
+        broadcastTextToHost();
+      }
+    });
+
+    // ── Cursor/selection change → update toolbar state ───────────────────────
+
+    editor.addEventListener('keyup', updateToolbarState);
+    document.addEventListener('selectionchange', () => {
+      if (document.activeElement === editor || editor.contains(document.activeElement)) {
+        updateToolbarState();
+      }
+    });
+
+    // ── Initial content ──────────────────────────────────────────────────────
+    editor.innerHTML = '<p>Start typing or select text to format it. Try <strong>bold</strong>, <em>italic</em>, or <s>strikethrough</s>.</p>';
+  </script>
+</body>
+</html>

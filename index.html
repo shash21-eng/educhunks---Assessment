@@ -1,0 +1,536 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>EduChunks — Bidirectional Rich Text Sync</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+
+    :root {
+      --bg: #090b10;
+      --surface: #0f1117;
+      --surface2: #141720;
+      --border: #1e2235;
+      --border2: #252a3d;
+      --green: #00c853;
+      --green-dim: #00c85330;
+      --green-glow: #00c85360;
+      --text: #e0e4f0;
+      --text-muted: #555a72;
+      --text-dim: #8890aa;
+      --accent: #7c6af5;
+      --accent-dim: #7c6af520;
+      --radius: 10px;
+    }
+
+    body {
+      font-family: 'Segoe UI', system-ui, -apple-system, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+    }
+
+    /* ── Header ── */
+    header {
+      padding: 18px 32px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      border-bottom: 1px solid var(--border);
+      background: var(--surface);
+      flex-shrink: 0;
+    }
+
+    .logo {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+    }
+
+    .logo-mark {
+      width: 32px;
+      height: 32px;
+      border-radius: 8px;
+      background: var(--green);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 14px;
+      font-weight: 900;
+      color: #000;
+      letter-spacing: -0.5px;
+    }
+
+    .logo-text {
+      font-size: 17px;
+      font-weight: 700;
+      color: var(--green);
+      letter-spacing: -0.3px;
+    }
+
+    .header-badge {
+      font-size: 11px;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      color: var(--text-muted);
+      background: var(--border);
+      padding: 4px 10px;
+      border-radius: 20px;
+    }
+
+    /* ── Main layout ── */
+    .main {
+      flex: 1;
+      display: flex;
+      flex-direction: column;
+      padding: 24px 32px 0;
+      gap: 16px;
+      overflow: hidden;
+    }
+
+    .editors-row {
+      display: flex;
+      gap: 16px;
+      flex: 1;
+      min-height: 0;
+    }
+
+    /* ── Frame wrapper ── */
+    .frame-wrapper {
+      flex: 1;
+      display: flex;
+      flex-direction: column;
+      border: 1px solid var(--border2);
+      border-radius: var(--radius);
+      overflow: hidden;
+      background: var(--surface);
+      position: relative;
+      transition: border-color 0.3s;
+    }
+
+    .frame-wrapper.syncing {
+      border-color: var(--green);
+      box-shadow: 0 0 0 1px var(--green-glow), 0 0 20px var(--green-dim);
+    }
+
+    .frame-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 10px 14px;
+      background: var(--surface2);
+      border-bottom: 1px solid var(--border);
+      flex-shrink: 0;
+    }
+
+    .frame-label {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--text-dim);
+      letter-spacing: 0.05em;
+      text-transform: uppercase;
+    }
+
+    .frame-dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background: var(--text-muted);
+      transition: background 0.3s, box-shadow 0.3s;
+    }
+
+    .frame-wrapper.syncing .frame-dot {
+      background: var(--green);
+      box-shadow: 0 0 8px var(--green-glow);
+    }
+
+    .frame-status {
+      font-size: 10px;
+      letter-spacing: 0.06em;
+      text-transform: uppercase;
+      color: var(--text-muted);
+      transition: color 0.3s;
+    }
+
+    .frame-wrapper.syncing .frame-status {
+      color: var(--green);
+    }
+
+    iframe {
+      flex: 1;
+      width: 100%;
+      border: none;
+      display: block;
+      min-height: 0;
+    }
+
+    /* ── Sync arrow ── */
+    .sync-bridge {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      padding: 0 4px;
+      flex-shrink: 0;
+      padding-bottom: 48px;
+    }
+
+    .sync-arrow {
+      font-size: 18px;
+      color: var(--text-muted);
+      transition: color 0.3s, transform 0.3s;
+      line-height: 1;
+    }
+
+    .sync-arrow.active-a {
+      color: var(--green);
+      transform: translateX(-2px);
+    }
+
+    .sync-arrow.active-b {
+      color: var(--green);
+      transform: translateX(2px);
+    }
+
+    .sync-label-center {
+      font-size: 10px;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      color: var(--text-muted);
+      text-align: center;
+      line-height: 1.4;
+    }
+
+    /* ── Action Log ── */
+    .log-section {
+      border-top: 1px solid var(--border);
+      background: var(--surface);
+      flex-shrink: 0;
+    }
+
+    .log-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 8px 16px;
+      border-bottom: 1px solid var(--border);
+      cursor: pointer;
+      user-select: none;
+    }
+
+    .log-title {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 11px;
+      font-weight: 600;
+      letter-spacing: 0.07em;
+      text-transform: uppercase;
+      color: var(--text-muted);
+    }
+
+    .log-count {
+      background: var(--green);
+      color: #000;
+      font-size: 10px;
+      font-weight: 700;
+      min-width: 18px;
+      height: 18px;
+      border-radius: 9px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 0 5px;
+    }
+
+    .log-clear {
+      font-size: 10px;
+      color: var(--text-muted);
+      background: none;
+      border: 1px solid var(--border2);
+      border-radius: 4px;
+      padding: 3px 8px;
+      cursor: pointer;
+      letter-spacing: 0.04em;
+    }
+
+    .log-clear:hover { color: var(--text); border-color: var(--text-muted); }
+
+    .log-toggle-icon {
+      font-size: 12px;
+      color: var(--text-muted);
+      transition: transform 0.2s;
+    }
+
+    .log-toggle-icon.collapsed { transform: rotate(-90deg); }
+
+    .log-body {
+      height: 120px;
+      overflow-y: auto;
+      padding: 6px 0;
+      font-family: 'Consolas', 'SF Mono', monospace;
+      font-size: 11px;
+    }
+
+    .log-body.hidden { display: none; }
+
+    .log-body::-webkit-scrollbar { width: 4px; }
+    .log-body::-webkit-scrollbar-track { background: transparent; }
+    .log-body::-webkit-scrollbar-thumb { background: var(--border2); border-radius: 2px; }
+
+    .log-entry {
+      display: flex;
+      align-items: flex-start;
+      gap: 10px;
+      padding: 3px 16px;
+      border-left: 2px solid transparent;
+      animation: logSlide 0.2s ease;
+    }
+
+    @keyframes logSlide {
+      from { opacity: 0; transform: translateY(-4px); }
+      to { opacity: 1; transform: translateY(0); }
+    }
+
+    .log-entry.format { border-left-color: var(--green); }
+    .log-entry.text { border-left-color: var(--accent); }
+
+    .log-time { color: var(--text-muted); flex-shrink: 0; width: 60px; }
+    .log-from { color: var(--text-dim); flex-shrink: 0; width: 50px; }
+    .log-type-badge {
+      flex-shrink: 0;
+      font-size: 9px;
+      letter-spacing: 0.06em;
+      padding: 1px 5px;
+      border-radius: 3px;
+      text-transform: uppercase;
+    }
+    .log-type-badge.format { background: var(--green-dim); color: var(--green); }
+    .log-type-badge.text { background: var(--accent-dim); color: var(--accent); }
+    .log-action { color: var(--text); }
+    .log-empty { padding: 40px 16px; text-align: center; color: var(--text-muted); font-size: 11px; }
+
+    /* ── Bottom padding ── */
+    .bottom-pad { height: 16px; flex-shrink: 0; }
+  </style>
+</head>
+<body>
+
+  <header>
+    <div class="logo">
+      <div class="logo-mark">EC</div>
+      <span class="logo-text">EduChunks</span>
+    </div>
+    <span class="header-badge">Bidirectional Rich Text Sync</span>
+  </header>
+
+  <div class="main">
+    <div class="editors-row">
+
+      <!-- Frame A -->
+      <div class="frame-wrapper" id="wrapA">
+        <div class="frame-header">
+          <div class="frame-label">
+            <div class="frame-dot" id="dotA"></div>
+            Frame A
+          </div>
+          <span class="frame-status" id="statusA">idle</span>
+        </div>
+        <iframe id="frameA" src="editor.html" title="Editor Frame A"></iframe>
+      </div>
+
+      <!-- Sync bridge -->
+      <div class="sync-bridge">
+        <div class="sync-arrow" id="arrowLeft">◀</div>
+        <div class="sync-label-center">post<br>Message</div>
+        <div class="sync-arrow" id="arrowRight">▶</div>
+      </div>
+
+      <!-- Frame B -->
+      <div class="frame-wrapper" id="wrapB">
+        <div class="frame-header">
+          <div class="frame-label">
+            <div class="frame-dot" id="dotB"></div>
+            Frame B
+          </div>
+          <span class="frame-status" id="statusB">idle</span>
+        </div>
+        <iframe id="frameB" src="editor.html" title="Editor Frame B"></iframe>
+      </div>
+
+    </div>
+
+    <!-- Action log -->
+    <div class="log-section">
+      <div class="log-header" id="logToggle">
+        <div class="log-title">
+          <span>📡 Action Log</span>
+          <span class="log-count" id="logCount">0</span>
+        </div>
+        <div style="display:flex;align-items:center;gap:8px;">
+          <button class="log-clear" id="logClear">Clear</button>
+          <span class="log-toggle-icon" id="logIcon">▾</span>
+        </div>
+      </div>
+      <div class="log-body" id="logBody">
+        <div class="log-empty" id="logEmpty">No events yet — start typing or formatting</div>
+      </div>
+    </div>
+  </div>
+
+  <div class="bottom-pad"></div>
+
+  <script>
+    const frameA = document.getElementById('frameA');
+    const frameB = document.getElementById('frameB');
+    const wrapA = document.getElementById('wrapA');
+    const wrapB = document.getElementById('wrapB');
+    const statusA = document.getElementById('statusA');
+    const statusB = document.getElementById('statusB');
+    const arrowLeft = document.getElementById('arrowLeft');
+    const arrowRight = document.getElementById('arrowRight');
+    const logBody = document.getElementById('logBody');
+    const logCount = document.getElementById('logCount');
+    const logEmpty = document.getElementById('logEmpty');
+    const logClear = document.getElementById('logClear');
+    const logToggle = document.getElementById('logToggle');
+    const logIcon = document.getElementById('logIcon');
+    const logBodyEl = document.getElementById('logBody');
+
+    let eventCount = 0;
+    let logCollapsed = false;
+
+    // Flash timers
+    let timerA = null, timerB = null;
+
+    function flashFrame(wrap, status, dot, isSource) {
+      wrap.classList.add('syncing');
+      status.textContent = isSource ? 'sending' : 'receiving';
+    }
+
+    function unfashFrame(wrap, status, timer, timerRef) {
+      clearTimeout(timerRef);
+      return setTimeout(() => {
+        wrap.classList.remove('syncing');
+        status.textContent = 'idle';
+      }, 600);
+    }
+
+    function flashBridge(fromA) {
+      arrowLeft.classList.remove('active-a', 'active-b');
+      arrowRight.classList.remove('active-a', 'active-b');
+
+      if (fromA) {
+        arrowRight.classList.add('active-a');
+      } else {
+        arrowLeft.classList.add('active-b');
+      }
+
+      setTimeout(() => {
+        arrowLeft.classList.remove('active-a', 'active-b');
+        arrowRight.classList.remove('active-a', 'active-b');
+      }, 600);
+    }
+
+    function addLogEntry(fromLabel, type, action) {
+      eventCount++;
+      logCount.textContent = eventCount;
+
+      logEmpty.style.display = 'none';
+
+      const now = new Date();
+      const ts = now.toLocaleTimeString('en-US', { hour12: false, hour: '2-digit', minute: '2-digit', second: '2-digit' });
+      const ms = String(now.getMilliseconds()).padStart(3, '0');
+
+      const entry = document.createElement('div');
+      entry.className = `log-entry ${type === 'FORMAT_SYNC' ? 'format' : 'text'}`;
+
+      const typeClass = type === 'FORMAT_SYNC' ? 'format' : 'text';
+      const typeName = type === 'FORMAT_SYNC' ? 'fmt' : 'txt';
+
+      entry.innerHTML = `
+        <span class="log-time">${ts}.${ms}</span>
+        <span class="log-from">${fromLabel}</span>
+        <span class="log-type-badge ${typeClass}">${typeName}</span>
+        <span class="log-action">${action}</span>
+      `;
+
+      logBody.insertBefore(entry, logBody.firstChild);
+
+      // Keep max 100 entries
+      while (logBody.children.length > 101) {
+        logBody.removeChild(logBody.lastChild);
+      }
+    }
+
+    // ── Message listener ─────────────────────────────────────────────────────
+
+    window.addEventListener('message', (event) => {
+      // Origin validation: only accept from our own iframes
+      const fromA = event.source === frameA.contentWindow;
+      const fromB = event.source === frameB.contentWindow;
+
+      if (!fromA && !fromB) return; // Unknown source — ignore
+
+      const { type, action, html } = event.data || {};
+      if (!type || !html) return;
+
+      if (type !== 'FORMAT_SYNC' && type !== 'TEXT_SYNC') return;
+
+      const fromLabel = fromA ? 'Frame A' : 'Frame B';
+      const target = fromA ? frameB : frameA;
+      const sourceWrap = fromA ? wrapA : wrapB;
+      const targetWrap = fromA ? wrapB : wrapA;
+      const sourceStatus = fromA ? statusA : statusB;
+      const targetStatus = fromA ? statusB : statusA;
+
+      // Log it
+      const logAction = type === 'FORMAT_SYNC'
+        ? `action="${action}" → ${fromA ? 'Frame B' : 'Frame A'}`
+        : `text update → ${fromA ? 'Frame B' : 'Frame A'}`;
+      addLogEntry(fromLabel, type, logAction);
+
+      // Flash visuals
+      flashFrame(sourceWrap, sourceStatus, null, true);
+      flashFrame(targetWrap, targetStatus, null, false);
+      flashBridge(fromA);
+
+      if (fromA) {
+        timerA = unfashFrame(sourceWrap, sourceStatus, null, timerA);
+        timerB = unfashFrame(targetWrap, targetStatus, null, timerB);
+      } else {
+        timerB = unfashFrame(sourceWrap, sourceStatus, null, timerB);
+        timerA = unfashFrame(targetWrap, targetStatus, null, timerA);
+      }
+
+      // Relay to the OTHER frame — this is the broker step
+      // The receiving frame's isApplyingSync flag prevents re-broadcast
+      target.contentWindow.postMessage({ type, action, html }, '*');
+    });
+
+    // ── Log controls ──────────────────────────────────────────────────────────
+
+    logClear.addEventListener('click', (e) => {
+      e.stopPropagation();
+      while (logBody.firstChild) logBody.removeChild(logBody.firstChild);
+      eventCount = 0;
+      logCount.textContent = '0';
+      logBody.appendChild(logEmpty);
+      logEmpty.style.display = '';
+    });
+
+    logToggle.addEventListener('click', () => {
+      logCollapsed = !logCollapsed;
+      logBodyEl.classList.toggle('hidden', logCollapsed);
+      logIcon.classList.toggle('collapsed', logCollapsed);
+    });
+  </script>
+</body>
+</html>
